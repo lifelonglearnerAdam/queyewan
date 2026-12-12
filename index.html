@@ -34,8 +34,34 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const put = (s, text) => { $(s).textContent = text; };
   const views = ['field','order','clock'];
+  const notebook = document.createElement('details');
+  notebook.className='reading';
+  notebook.id='field-notes';
+  notebook.innerHTML=`<summary>调查手记 · <span id="note-count"></span></summary>
+    <div><p>先记一条你看见的证据，再写它能排除哪种解释。可保留多种年代假设，随时回到原来的滑杆位置。</p>
+    <label for="observation">观察与判断</label>
+    <textarea id="observation" rows="3" maxlength="1200" style="display:block;width:100%;padding:12px;font:inherit;margin:8px 0"></textarea>
+    <div class="button-row"><button id="capture">记录当前方案</button><button class="quiet" id="export-notes">导出手记</button></div>
+    <p role="status" id="notebook-status"></p><ol id="observations"></ol></div>`;
+  $('#tabs').after(notebook);
+  const noteKey='qw.field-notes.v1';
+  let seen=new Set(), notes=[], activeEvidence=1, currentView='field';
+  try {
+    const saved=JSON.parse(localStorage.getItem(noteKey)||'{}');
+    seen=new Set((saved.seen||[]).filter(n=>Number.isInteger(n)&&data.evidence[n-1]));
+    notes=(saved.notes||[]).filter(x=>x && typeof x.text==='string' && views.includes(x.view) &&
+      Array.isArray(x.steps) && new Set(x.steps).size===x.steps.length && x.steps.every(k=>Object.hasOwn(data.events,k)) &&
+      Number.isInteger(x.evidence) && data.evidence[x.evidence-1] && Number.isFinite(x.a) && Number.isFinite(x.b) && x.a>x.b);
+  } catch { /* Storage is optional. */ }
+  function updateNotes(){
+    put('#note-count',`已查看 ${seen.size}/${data.evidence.length} 条证据 · ${notes.length} 份记录`);
+    $('#export-notes').disabled=!notes.length;
+    try {localStorage.setItem(noteKey,JSON.stringify({seen:[...seen],notes}));}
+    catch {put('#notebook-status','无法保存到本机，离开前请导出。');}
+  }
   function view(key, scroll=false) {
     if (!views.includes(key)) key = 'field';
+    currentView=key;
     views.forEach(v => {
       const active = v === key, tab = $('#tab-'+v);
       $('#'+v).hidden = !active;
@@ -53,6 +79,7 @@
   $$('[data-next]').forEach(el=>el.addEventListener('click',()=>view(el.dataset.next,true)));
   function showEvidence(n) {
     const record = data.evidence[n-1];
+    activeEvidence=n;seen.add(n);updateNotes();
     put('#ev-tag', 'QW–'+record.id+'  /  '+record.tag); put('#ev-name',record.name); put('#ev-obs',record.obs);
     put('#ev-inf',record.inference);put('#ev-limit',record.limit);put('#ev-source','查课件：'+record.source+'。');
     $('#ev-details').open=false;
@@ -156,4 +183,37 @@
   function preset(a,b){$('#older').value=a;$('#younger').value=b;dials();}
   $('#prospect').addEventListener('change',()=>dials());
   $('#short').addEventListener('click',()=>preset(94,91));$('#long').addEventListener('click',()=>preset(95,88.5));dials();
+  function describe(x){
+    const stage={field:'剖面',order:'排序',clock:'年代'}[x.view];
+    return `${stage} · ${data.evidence[x.evidence-1].name} · ${x.steps.join(' → ')||'未排序'}\n`+
+      `${x.a} – ${x.b} Ma，假设缺失 ${(x.a-x.b).toFixed(1)} Myr · ${x.c?'计入':'未计入'}灰层 C\n${x.text}`;
+  }
+  function drawNotes(){
+    const list=$('#observations');list.replaceChildren();
+    for(const x of notes){
+      const item=document.createElement('li'), label=document.createElement('p');
+      label.style.cssText='white-space:pre-line;overflow-wrap:anywhere';label.textContent=describe(x);
+      const restore=document.createElement('button'),remove=document.createElement('button');
+      restore.textContent='还原方案';remove.textContent='移除';remove.className='quiet';
+      restore.onclick=()=>{
+        order=x.steps.slice();drawOrder();check();showEvidence(x.evidence);
+        $('#prospect').checked=x.c;preset(x.a,x.b);$('#observation').value=x.text;
+        notebook.open=false;view(x.view,true);
+      };
+      remove.onclick=()=>{notes=notes.filter(n=>n!==x);drawNotes();};
+      item.append(label,restore,remove);list.append(item);
+    }
+    updateNotes();
+  }
+  $('#capture').onclick=()=>{
+    notes.unshift({text:$('#observation').value.trim(),view:currentView,evidence:activeEvidence,steps:order.slice(),
+      a:Number($('#older').value),b:Number($('#younger').value),c:$('#prospect').checked});
+    $('#observation').value='';put('#notebook-status','已记录，可继续比较其他方案。');drawNotes();
+  };
+  $('#export-notes').onclick=()=>{
+    const a=document.createElement('a');a.download='field-notes.txt';
+    a.href=URL.createObjectURL(new Blob([notes.map(describe).join('\n\n')],{type:'text/plain;charset=utf-8'}));
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  drawNotes();
 })();</script></body></html>
